@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import statistics
+from pathlib import Path
 
 from _common import ROOT, find_model, save, stamp, table
 
@@ -39,7 +40,7 @@ def run_variant(model: str, layout: str, reuse: int, turns: int, port: int, n_pr
         for t in range(-1, turns):
             q = qs[(t + 1) % len(qs)]["text"]
             r = complete_sync(url, {"prompt": turn_prompt(layout, t + 1, q), "n_predict": n_predict,
-                                    "temperature": 0, "cache_prompt": True, "id_slot": 0})
+                                    "ignore_eos": True, "temperature": 0, "cache_prompt": True, "id_slot": 0})
             if not r.ok:
                 raise SystemExit(f"{layout}/reuse {reuse}, lượt {t}: {r.error}")
             if t >= 0:
@@ -50,7 +51,7 @@ def run_variant(model: str, layout: str, reuse: int, turns: int, port: int, n_pr
                     print(f"  ⚠ lượt này mất {r.e2e:.0f}s → còn ~{left:.0f} phút cho {layout}·reuse {reuse}. "
                           f"Hết giờ thì Ctrl+C, chạy lại với --turns 10 (ghi rõ trong REPORT) hoặc dùng model nhỏ hơn.")
     ttft = [x["ttft_s"] for x in rows]
-    return {"variant": f"{layout}·reuse {reuse}", "layout": layout, "cache_reuse": reuse, "argv": [argv[0].split("/")[-1]] + argv[1:],
+    return {"variant": f"{layout}·reuse {reuse}", "layout": layout, "cache_reuse": reuse, "argv": [Path(argv[0]).name] + argv[1:],
             "turns": rows, "ttft_median_s": statistics.median(ttft), "ttft_mean_s": statistics.fmean(ttft),
             "prompt_n_median": statistics.median(x["prompt_n"] or 0 for x in rows),
             "cache_n_median": statistics.median(x["cache_n"] or 0 for x in rows)}
@@ -67,9 +68,10 @@ def trim_demo(model: str, port: int) -> list[dict]:
         log = ROOT / "results" / "logs" / f"trim-reuse{reuse}.log"
         with llama_server(model, port, 8192, 1, ["--cache-reuse", str(reuse)], log=log) as (url, _):
             for name, p in (("old: có ghi chú ở đầu", old), ("new: bỏ ghi chú", new)):
-                r = complete_sync(url, {"prompt": p, "n_predict": 4, "temperature": 0, "cache_prompt": True, "id_slot": 0})
+                r = complete_sync(url, {"prompt": p, "n_predict": 4, "ignore_eos": True, "temperature": 0, "cache_prompt": True, "id_slot": 0})
                 out.append({"cache_reuse": reuse, "request": name, **r.row()})
-    print(table([[x["cache_reuse"], x["request"], f"{x['ttft_s'] * 1000:.0f}", x["prompt_n"], x["cache_n"]] for x in out],
+    print(table([[x["cache_reuse"], x["request"], f"{x['ttft_s'] * 1000:.0f}" if x["ttft_s"] is not None else x["error"] or "–",
+                  x["prompt_n"], x["cache_n"]] for x in out],
                 ["reuse", "request", "TTFT ms", "prompt_n", "cache_n"]))
     return out
 
@@ -97,7 +99,7 @@ def main():
         ROOT / "results" / "prompt_order.svg",
         [{"name": r["variant"], "pts": [(x["turn"] + 1, x["ttft_s"] * 1000) for x in r["turns"]]} for r in runs],
         title="TTFT theo lượt: cùng token, khác thứ tự", xlabel="lượt", ylabel="TTFT (ms)")
-    save("prompt_order.json", stamp(f"llama.cpp {version()}", model=model.split("/")[-1], n_predict=a.n_predict, runs=runs, trim_demo=trim))
+    save("prompt_order.json", stamp(f"llama.cpp {version()}", model=Path(model).name, n_predict=a.n_predict, runs=runs, trim_demo=trim))
 
 
 if __name__ == "__main__":
